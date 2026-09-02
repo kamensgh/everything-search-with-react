@@ -1,47 +1,50 @@
-# Everything Search
+# SearchLab
 
-A reference implementation of production-grade search UX, built in React.
+A search engineering showcase. One interface that searches **Jobs, Companies, and Candidates** — with autocomplete, faceted filters, URL-synced state, and custom relevance scoring — and a **"How it works" panel** that shows the MongoDB pipeline it just ran, the indexes it hit, the score breakdown for the top result, and the latency.
 
-One deployed app that demonstrates how search actually works — instant autocomplete, a query language, faceted filtering, URL-driven state, relevance tuning, and the measurement loop around all of it — with the trade-offs behind each decision written down.
+Most search demos show you the results. This one shows you the machine.
 
-> **Status:** planning. The documents below are complete; implementation starts at M0.
+> **Status:** planning. The documents below are complete; implementation starts at Phase 1.
 
-## What it covers
+## The constraint
 
-| Area | The interesting part |
+The search layer is **pure MongoDB** — no Elasticsearch, no Meilisearch, no Atlas Search. That is deliberate. A managed engine would answer the interesting questions for us and leave nothing to show. Working inside Mongo's limits is what forces the engineering into the aggregation pipeline, where it can be made visible.
+
+It also costs something real: `$text` has no typo tolerance, and no amount of pipeline work changes that. The mitigations (a suggestions dictionary, a regex fallback ladder, did-you-mean) are partial, and the docs say where they run out.
+
+## What it demonstrates
+
+| Area | The part that is actually hard |
 | --- | --- |
-| **Autocomplete** | Race conditions, debounce vs. abort, IME composition, the ARIA combobox pattern |
-| **Query language** | `field:value`, ranges, negation, phrases — parsed into an AST, with error recovery instead of exceptions |
-| **Facets** | Disjunctive counting, so selecting one brand does not zero out every other brand |
-| **URL state** | The URL as single source of truth: canonical, validated, server-renderable, back-button correct |
-| **Ranking** | BM25 with field boosts, typo tolerance, freshness and popularity signals, and a "why this result" panel |
-| **Results** | Snippets, skeletons that do not shift layout, and a zero-result state you can actually recover from |
-| **Performance** | Web Worker scoring, IR-hashed caching, prefetch on intent, budgets enforced in CI |
-| **Accessibility** | Keyboard-complete, screen-reader tested, zero axe violations as a build gate |
-| **Measurement** | CTR@k, MRR, zero-result rate, and an NDCG gate that fails the build on a relevance regression |
+| **Multi-entity search** | Scores from different collections are not comparable — the global tab merges by reciprocal rank fusion, not by sorting raw scores |
+| **Autocomplete** | An *anchored* regex on a pre-folded field uses an index; adding `$options: "i"` turns it into a collection scan |
+| **Race conditions** | Debounce, `AbortController`, and a sequence guard close three different failures; only the last one guarantees correctness |
+| **Facets** | Disjunctive counting, so selecting one skill does not zero out every other skill |
+| **URL state** | Short keys, canonical order, coerced on garbage, correct under back and forward, deep-linkable |
+| **Relevance** | Title, skills, description, recency, and popularity, weighted, additive, and shown as a breakdown that sums |
+| **Zero results** | A four-rung fallback ladder ending in did-you-mean, plus one-click removal of the filter most responsible |
+| **The panel** | It renders the exact pipeline object that executed — not a hand-written description that can drift |
 
 ## Documents
 
-- **[PRD](docs/PRD.md)** — what this is, who it is for, the capability requirements, success metrics, and non-goals.
-- **[Search Spec](docs/SEARCH-SPEC.md)** — the three contracts: URL parameters, query grammar and IR, provider wire format. Read this before writing code.
-- **[Architecture](docs/ARCHITECTURE.md)** — stack, repository layout, data flow, testing strategy, and the decision record.
-- **[Roadmap](docs/ROADMAP.md)** — nine milestones, each independently demoable, with acceptance criteria.
-
-## Approach
-
-Three surfaces, one codebase:
-
-- **The App** (`/search`) — federated search across five entity types over ~50,000 synthetic documents. Every technique has to work here, not just in isolation.
-- **The Lab** (`/lab/:topic`) — each technique on its own, with a toggle that reintroduces the naive implementation so the failure is visible.
-- **The Notes** (`/notes/:slug`) — problem, naive approach, what breaks, the fix, and what the fix costs.
-
-The search core (`packages/search-core`) imports nothing from React or Next.js. Parsing, URL canonicalization, ranking, and facet math are pure functions tested without a DOM, so they can be lifted into another project.
+- **[PRD](docs/PRD.md)** — product definition, the ten core features as requirements, edge cases, success metrics, honest caveats.
+- **[Search Spec](docs/SEARCH-SPEC.md)** — URL parameter contract, API contracts, facet semantics with the `$facet` shape, scoring formula, event schema. Read this before writing code.
+- **[Data Model](docs/DATA-MODEL.md)** — collections, index plan, and the Mongo constraints that shape everything: one text index per collection, `$text` must be stage one, `$facet` branches cannot use indexes.
+- **[Architecture](docs/ARCHITECTURE.md)** — stack with rationale, repo layout, request flow, testing, security, and a twelve-entry decision record.
+- **[Roadmap](docs/ROADMAP.md)** — seven phases with acceptance criteria.
 
 ## Stack
 
-Next.js 15 (App Router) · TypeScript strict · Tailwind · Radix primitives · TanStack Query · Zod · Orama (in-memory index, Web Worker) · Vitest · Playwright · axe-core
+**Frontend** React 19 · TypeScript strict · Vite · Tailwind · React Router · TanStack Query · use-debounce
+**Backend** FastAPI · Pydantic v2 · Motor
+**Database** MongoDB 7 — text indexes, compound filter indexes, `$facet` aggregation, a `suggestions` dictionary, and a `search_events` collection
+**Testing** pytest + testcontainers (real Mongo, never a mock) · Vitest · Playwright · axe-core
 
-Rationale for each choice, and the alternatives rejected, is in the [decision record](docs/ARCHITECTURE.md#8-decision-record).
+## Dataset
+
+~5,000 jobs, ~1,000 companies, ~2,000 candidates, generated deterministically from a fixed seed — with typos, near-duplicates, missing fields, accented names, and Zipf-distributed skills and click counts injected on purpose. Clean data makes search work look trivial.
+
+Candidate profiles are entirely synthetic. No scraping, no real people.
 
 ## License
 

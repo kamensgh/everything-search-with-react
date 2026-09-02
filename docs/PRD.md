@@ -1,226 +1,242 @@
-# PRD — Everything Search
+# PRD — SearchLab
 
-**Status:** Draft v1
+**Status:** Draft v2
 **Owner:** Kwame Mensah
+**Repository:** `everything-search-with-react`
 **Last updated:** 2026-09-02
 
 ---
 
 ## 1. Summary
 
-Everything Search is a reference implementation of production-grade search UX, built in React. It is a showcase: a single deployed app that demonstrates how real search products work — instant autocomplete, a query language, faceted filtering, URL-driven state, relevance tuning, and the measurement loop around all of it — plus written explanations of the trade-offs behind each choice.
+SearchLab is a search engineering showcase: a web app that demonstrates how real-world search works end to end — autocomplete, filters, facets, URL state, relevance scoring — over a multi-entity dataset of **Jobs, Companies, and Candidates**.
 
-It is not a product with customers. Its users are engineers, designers, and hiring managers who want to see how search is actually built, and its success is measured by whether they leave understanding *why* each pattern exists.
+The differentiator is the **"How it works" panel**. For every query, the app shows the MongoDB pipeline it ran, which indexes were hit, the scoring breakdown for the top result, and the latency. Most search demos show you the results. This one shows you the machine.
+
+The search layer is pure MongoDB — no Elasticsearch, no Meilisearch, no Atlas Search. That is a deliberate constraint: it keeps the "I built this" story clean, and it forces the interesting engineering into the aggregation pipeline where it can be shown.
 
 ## 2. Problem
 
-Search looks simple and is not. Most tutorials stop at "filter an array on keystroke." Real search products have to answer questions that never appear in those tutorials:
+Search looks simple and is not. Tutorials stop at "filter an array on keystroke," and the questions that actually decide whether a search feature is good never come up:
 
 - What happens when the response for keystroke 3 arrives after keystroke 5?
 - How does the back button behave after applying four filters and paginating?
-- Why do facet counts change when you select a value inside that same facet?
-- What does a user see when there are zero results, and how do they recover?
-- How does the whole thing work for someone using a screen reader or only a keyboard?
-- How do you know a relevance change made things better rather than worse?
+- Why do facet counts collapse to zero the moment you select one value inside a multi-select facet?
+- What does a user see when there are zero results, and how do they get out of it?
+- Which index did that query actually use, and how would you know?
 
-There is no single place that shows all of this working together, with the code visible and the reasoning written down. That is the gap this project fills.
+Nowhere shows all of this working together with the mechanism visible. That is the gap.
 
 ## 3. Goals
 
-**G1 — Demonstrate breadth.** Cover the full surface of a search experience: input, suggest, parse, filter, rank, present, measure.
+**G1 — Show the mechanism.** Every query exposes its pipeline, indexes, score breakdown, and latency. This is the feature that turns a competent search demo into a showcase.
 
-**G2 — Demonstrate depth.** Each area shows the naive version, the failure it produces, and the production fix. The failure modes are the point.
+**G2 — Cover the real surface.** Multi-entity search, typeahead, facets, URL state, relevance, trending, zero-result recovery, highlighting — all of it working together, not as isolated demos.
 
-**G3 — Be provably good.** Accessibility, performance, and relevance are verified by automated checks in CI, not asserted in a README.
+**G3 — Be honest about the constraint.** Pure Mongo will not match a dedicated engine on typo tolerance. The docs say so, show where it hurts, and show the mitigation.
 
-**G4 — Be reusable.** The search core (query model, URL contract, provider adapters) is framework-agnostic enough to lift into another codebase.
+**G4 — Be provably good.** Accessibility, latency, and relevance are checked automatically, not asserted.
 
-**G5 — Be legible.** Someone can read one page and understand a technique without running the app.
+**G5 — Read like a case study.** The README and the panel together should let a senior engineer understand the design in ten minutes without cloning anything.
 
 ## 4. Non-goals
 
-- Real user accounts, payments, or persistence beyond ephemeral local state.
-- A crawler, an ingestion pipeline, or real-time indexing of external sources.
-- An admin console for merchandising or synonym management (a read-only view of the config is enough).
-- Beating a commercial search engine on relevance. The ranking work exists to demonstrate the loop, not to win a benchmark.
-- Mobile-native apps.
+- Authentication, user accounts, applications, or messaging. This is a public read-only showcase.
+- Real-time indexing. Seed once, reindex on demand.
+- Multi-language search. English only for v1.
+- A general-purpose query language (`field:value`, boolean operators, grouping). Filters and facets carry v1; see the backlog in §11.
+- Beating a dedicated search engine on relevance quality.
+- Native mobile apps. Desktop-first, responsive down to tablet and phone.
 
-## 5. Audience and use cases
+## 5. Target users
 
-| Audience | What they do | What they need |
+| Audience | What they do | What they need from it |
 | --- | --- | --- |
-| Engineer evaluating patterns | Lands on a specific technique page, reads it, copies the approach | Isolated, runnable examples with the code beside them |
-| Engineer building search now | Lifts the URL-state layer or provider adapter | Clean module boundaries, typed contracts, tests |
-| Designer / PM | Explores the demo app, sees state transitions | A realistic app, not a lab; visible empty/error/loading states |
-| Hiring manager | Skims in 3 minutes | A landing page that shows the app working and links the depth |
+| Recruiter or senior engineer evaluating the author | Skims for three minutes, opens the panel once | The app working above the fold; depth reachable in one click |
+| Developer learning how search works | Runs a query, reads the pipeline, changes a filter, reads it again | The panel to be accurate and legible, and the code to match it |
+| The author, as a reference implementation | Lifts the pipeline builder or URL layer into another project | Clean module boundaries and typed contracts |
 
-## 6. Product shape
+## 6. Product overview
 
-Three surfaces, one codebase.
+A single search interface over three entity types, with a fourth "Global" tab that ranks across all of them.
 
-### 6.1 The App — `/search`
+**Layout.** Split view, desktop-first: search box and results on the left, the collapsible "How it works" panel on the right. Developer-tool aesthetic — Linear meets the Algolia demo. Monospace for query, pipeline, and index display. Dark mode by default with a light toggle.
 
-A realistic federated search over a synthetic dataset of ~50,000 documents across five entity types: **People**, **Documents**, **Products**, **Repositories**, **Media**. This is the "everything" in Everything Search — one box that searches across types, with per-type tabs and per-type facets.
+**Keyboard.** `/` focuses the search box, `↑`/`↓` move through suggestions, `Enter` selects, `Escape` closes the dropdown then clears, `?` opens the shortcut sheet.
 
-The app is the integration test for every technique. If a pattern only works in isolation, it does not count.
+## 7. Core features
 
-### 6.2 The Lab — `/lab/:topic`
+Requirements are marked `MUST` (v1.0), `SHOULD` (desirable), `MAY` (stretch).
 
-Isolated demonstrations, one per technique, each with three panels: the live widget, the failure case (a toggle that reintroduces the naive behavior), and the explanation. Topics map to the capability areas in §7.
+### 7.1 Multi-entity search
 
-### 6.3 The Notes — `/notes/:topic`
+- MUST search three collections: **Jobs**, **Companies**, **Candidates**, with a tab per entity plus a **Global** tab.
+- MUST give each entity its own result card layout, its own filter set, and its own facets.
+- MUST rank the Global tab across all three collections. Raw scores from different collections are not comparable, so Global merges per-entity ranked lists with reciprocal rank fusion rather than sorting on raw score. See [SEARCH-SPEC §5](./SEARCH-SPEC.md#5-relevance-scoring).
+- MUST show per-tab result counts in the tab bar, so switching tabs is an informed choice.
+- MUST preserve the query when switching tabs, drop filters that do not apply to the new entity, and say so — a toast naming how many filters were cleared, never a silent drop.
 
-Prose write-ups. Each note states the problem, the naive approach, what breaks, the fix, and the cost of the fix. Notes link to both the Lab demo and the source file.
+### 7.2 Autocomplete / typeahead
 
-## 7. Capability areas
-
-Each area lists the requirements. `MUST` = required for v1.0, `SHOULD` = desirable, `MAY` = stretch.
-
-### 7.1 Query input and autocomplete
-
-- MUST implement the ARIA 1.2 combobox pattern with a listbox popup: full keyboard navigation (arrows, Home/End, Enter, Escape, Tab), `aria-activedescendant`, and correct focus retention in the input.
-- MUST debounce input (default 150ms) and cancel superseded requests with `AbortController`.
-- MUST guard against out-of-order responses: a stale response never overwrites a newer one, even if it arrives later.
-- MUST handle IME composition — no request fires mid-composition for Japanese, Korean, or Chinese input.
-- MUST support a zero-query state: recent searches (local only) and curated popular queries.
-- MUST render mixed suggestion kinds in one list: query completions, entity jumps ("go straight to this person"), scope shortcuts ("search Documents for …"), and recent queries — each visually and semantically distinct.
-- SHOULD highlight the matched substring in suggestions without breaking on regex-special characters or diacritics.
-- SHOULD support inline completion (ghost text) with the remainder selected, dismissible on Backspace.
-- MAY support voice input where the browser exposes it.
-
-### 7.2 Query language
-
-- MUST parse a user query into an AST supporting: bare terms, `"quoted phrases"`, `-negation`, `field:value`, `field:"multi word"`, comparison ranges (`price:>50`, `date:2024-01-01..2024-06-30`), `OR` / `AND` (implicit AND), and parentheses.
-- MUST be error tolerant. An unbalanced quote or a dangling operator degrades to free text rather than throwing; the user sees a non-blocking hint, never a broken page.
-- MUST render recognized operators as inline chips in the input, each removable with a click and with Backspace.
-- MUST offer field-name and field-value autocomplete once the user types `field:`.
-- SHOULD expose the parsed AST in a debug drawer so the mapping from text to structure is visible.
-- SHOULD round-trip: AST → canonical string → AST produces an identical tree.
+- MUST debounce client input at 250 ms (tunable 200–300 ms, exposed in the panel).
+- MUST serve suggestions from a dedicated `suggestions` collection using an **anchored, case-sensitive regex on a pre-folded lowercase field**, so the query uses an index. A case-insensitive regex would defeat the index; this detail is called out in the panel because it is the whole reason the endpoint is fast.
+- MUST cancel superseded requests with `AbortController` **and** discard out-of-order responses with a monotonic sequence guard. Cancellation reduces waste; only the sequence guard guarantees correctness.
+- MUST show recent searches (local, clearable) and trending suggestions when the input is empty.
+- MUST implement the ARIA combobox keyboard model, with `aria-activedescendant` and focus retained in the input.
+- MUST not fire requests mid-IME-composition.
+- MUST highlight the matched prefix in each suggestion, with the user's input regex-escaped before matching.
+- SHOULD mix suggestion kinds in one list — query completions, entity jumps ("go to this company"), and skill terms — each visually distinct and capped per kind.
+- MAY offer inline ghost-text completion.
 
 ### 7.3 Filters and facets
 
-- MUST support facet types: single-select, multi-select, hierarchical (nested categories), numeric range, date range, boolean toggle, and rating.
-- MUST use disjunctive faceting — counts within a multi-select facet are computed as if that facet's own selection were not applied, so selecting one brand does not zero out the others. The Lab shows the conjunctive version side by side.
-- MUST combine facets as OR within a facet and AND across facets, and state this in the UI.
-- MUST show applied filters as removable chips above the results, with a "clear all" that also resets pagination.
-- MUST keep facet lists stable: selected values pin to the top, ordering does not reshuffle under the cursor as counts update.
-- SHOULD support facet search (a filter box inside a facet with many values) and show-more/show-less with a count.
-- SHOULD disable rather than hide zero-count values, so the UI does not jump.
-- MAY support saved filter sets stored in the URL as a single encoded token.
+- MUST sync every filter to the URL in both directions.
+- MUST support these filter sets:
+  - **Jobs** — role, location, salary range, remote/onsite/hybrid, experience level, skills
+  - **Companies** — industry, size, HQ location, funding stage
+  - **Candidates** — skills, years of experience, location, availability
+- MUST compute facet counts server-side in a single `$facet` aggregation, alongside results and total, so one round trip serves the whole page.
+- MUST use **disjunctive counting** for multi-select facets: a facet's own counts are computed with that facet's filter excluded. Without this, selecting one skill zeroes every other skill and multi-select is multi-select in name only.
+- MUST combine as OR within a facet, AND across facets, and state this in the interface.
+- MUST show zero-count values as disabled rather than hiding them, and keep selected values pinned to the top so the list does not reshuffle under the cursor.
+- MUST show applied filters as removable chips with a clear-all that also resets pagination.
+- SHOULD offer an in-facet search box for facets with many values (skills, locations), and show-more past the first 8.
 
-### 7.4 URL and state contract
+### 7.4 Relevance scoring
 
-- MUST treat the URL as the single source of truth for every piece of search state: query, filters, ranges, sort, page, page size, view mode, and active tab.
-- MUST produce canonical URLs — stable parameter order, stable value order within a parameter, defaults omitted — so the same search always yields the same string, and it is safe to cache and compare.
-- MUST validate and coerce every parameter through a schema, falling back to defaults on garbage rather than crashing. A hostile URL cannot break the page.
-- MUST make browser back and forward exactly reverse the user's steps, including scroll position, with no request storms.
-- MUST distinguish push from replace: typing in the box replaces, committing a search or applying a filter pushes.
-- MUST render the first page server-side from the URL alone, so a shared link is correct without JavaScript and is indexable.
-- SHOULD keep URLs short enough to survive being pasted into chat clients (target < 500 characters for a realistic search).
-- SHOULD document the contract as a versioned spec, so old links keep working. See [SEARCH-SPEC.md](./SEARCH-SPEC.md).
+- MUST compute a custom weighted score in the aggregation pipeline, combining: title or name match (highest weight), tag or skill match, description match, recency boost, and popularity boost from click count.
+- MUST make the weights configuration, not code, so a profile change is data.
+- MUST expose the per-component breakdown for the top result in the panel, with the components reconciling to the displayed total.
+- MUST break ties deterministically, ending on `_id`, so pagination does not shuffle equal-scored documents between requests.
+- SHOULD offer an A/B toggle between two weight profiles with the ranking difference visible.
 
-### 7.5 Ranking and relevance
+### 7.5 URL as the source of truth
 
-- MUST implement BM25 scoring with per-field boosts (title over body), and expose the weights in a tuning panel.
-- MUST support typo tolerance with an edit distance scaled to term length, and never apply fuzziness to very short terms.
-- MUST support analysis basics: lowercasing, diacritic folding, stop words, stemming, and a synonym list (one-way and equivalent).
-- MUST implement deterministic tie-breaking, so equal scores produce a stable order across requests.
-- MUST provide a "why this result" panel per result, showing the matched fields, term contributions, and applied boosts.
-- SHOULD blend non-textual signals: freshness decay and a popularity prior, each with a visible weight slider.
-- SHOULD support pinned results and query-level redirects (the merchandising case).
-- MAY implement hybrid retrieval — keyword plus vector similarity, combined with reciprocal rank fusion — as a separate Lab topic with precomputed embeddings.
+- MUST represent every piece of search state in the URL: query, tab, all filters, sort, page, and panel visibility.
+- MUST use short parameter keys (`q`, `t`, `l`, `exp`, `p`) so a filtered URL stays pasteable.
+- MUST canonicalize — defaults omitted, fixed parameter order, values sorted within a filter — so the same search always produces the same string and is safe to cache and compare.
+- MUST validate and coerce every parameter, falling back to defaults on garbage. A hostile URL cannot break the page or reach the database as a string.
+- MUST make back and forward exactly reverse the user's steps: typing replaces, committing and filtering push.
+- MUST make deep links work — a shared URL reproduces the exact state, including the open panel.
 
-### 7.6 Results presentation
+### 7.6 Empty query means trending
 
-- MUST keep previous results visible while the next request is in flight, with a subtle pending indicator rather than a blank screen.
-- MUST use skeletons matched to the real layout on first load only, so there is no layout shift.
-- MUST highlight matched terms in titles and generate context snippets around matches in body text, safely escaped.
-- MUST provide a recoverable empty state: did-you-mean spelling correction, the relaxed query it would run, and one-click removal of the filter that most likely caused zero results.
-- MUST support all three result-loading modes behind one toggle — numbered pagination, load-more, and infinite scroll — and document the SEO and accessibility trade-off of each.
-- MUST announce result counts and state changes to screen readers via a polite live region, throttled so rapid typing does not flood it.
-- SHOULD virtualize long result lists while keeping browser find-in-page usable for the visible window.
-- SHOULD support grouped federated results ("top 3 per type") and a per-type drill-down.
-- MAY support a compact/comfortable density toggle and a grid/list view switch, both URL-persisted.
+- MUST show trending queries and popular results when the query is empty, rather than an empty state.
+- MUST derive trending from the `search_events` collection over a rolling 7-day window, excluding zero-result queries and queries under 2 characters.
+- MUST cache the trending computation (5-minute TTL); it is not recomputed per request.
+- SHOULD show popular results per entity type, derived from click counts.
 
-### 7.7 Performance
+### 7.7 Zero-result handling
 
-- MUST cache by a canonical query signature, dedupe in-flight identical requests, and serve back/forward navigations from cache.
-- MUST run the local index in a Web Worker so scoring never blocks typing.
-- MUST prefetch the next page on intent (hover or keyboard focus of the pagination control).
-- MUST budget: see §9.
-- SHOULD stream the results region with Suspense so the shell paints before results resolve.
-- SHOULD ship a bundle where the search route's client JavaScript stays under budget, with the parser and index code split out of the initial payload.
+- MUST run a documented fallback ladder rather than a bare empty state: text search → relaxed matching via escaped prefix regex → did-you-mean from the suggestions dictionary.
+- MUST offer one-click removal of the filter most likely responsible, identified by which single filter's removal recovers the most results.
+- MUST keep showing all facets with zero counts rather than hiding them — a filter panel that disappears strands the user.
+- MUST record every zero-result query as an event; it is the highest-value analytics signal in the app.
 
-### 7.8 Accessibility
+### 7.8 Highlighting
 
-- MUST pass automated axe checks on every route in CI with zero violations.
-- MUST be fully operable by keyboard alone, including facets, chips, and pagination, with a visible focus ring throughout.
-- MUST respect `prefers-reduced-motion` and `prefers-color-scheme`.
-- MUST maintain WCAG AA contrast in both themes, including highlight backgrounds.
-- SHOULD be verified manually against at least one screen reader, with the walkthrough written up as a note.
+- MUST highlight matched terms in titles, names, and description snippets.
+- MUST generate snippets around the match rather than truncating from the start of the field.
+- MUST escape content server-side and permit `<mark>` only, rendered through a sanitizer allowlist on the client. Highlighting user input is the most common XSS hole in search UIs.
 
-### 7.9 Analytics and search quality
+### 7.9 "How it works" panel
 
-- MUST emit a typed event stream: `search_submitted`, `suggest_shown`, `suggest_selected`, `result_clicked` (with position and result id), `no_results`, `filter_applied`, `filter_cleared`, `page_changed`, `query_abandoned`.
-- MUST render a local analytics dashboard computing CTR@k, mean reciprocal rank, zero-result rate, and latency percentiles from the session's own events. No third-party analytics, no personal data leaves the browser.
-- MUST maintain a golden query set with relevance judgments, and compute NDCG@10 in CI so a ranking change that regresses relevance fails the build.
-- SHOULD support an A/B toggle between two ranking profiles with the metric delta shown side by side.
+The differentiator. It must be accurate, or it is worse than not having it.
 
-### 7.10 Backend adapters
+- MUST show, for the current query: the MongoDB aggregation pipeline as executed (user input substituted by a placeholder token, rendered as text), which indexes were used with keys and documents examined, the scoring breakdown for the top result, and latency split into database time and serialization time.
+- MUST source index usage from a real `explain("executionStats")` run, not from a hardcoded description.
+- MUST run explain only when the panel is open, and cache it per pipeline shape for 60 seconds — the panel must not be the reason the app is slow.
+- MUST annotate the pipeline with the constraints that shaped it, for example that `$text` must be the first stage and that `$facet` sub-pipelines cannot use indexes.
+- MUST never expose connection strings, database names, or host information.
+- SHOULD link each pipeline stage to the source function that built it.
 
-- MUST define a `SearchProvider` interface covering search, suggest, and facet retrieval, with a normalized response shape.
-- MUST ship an in-memory provider as the default, so the demo runs with no external service.
-- SHOULD ship at least one real engine adapter (Typesense or Meilisearch) behind an environment flag, with a documented mapping from the internal query IR to that engine's syntax.
-- MAY ship a Postgres full-text adapter to show the "you may not need a search engine" path.
+### 7.10 Analytics dashboard
 
-## 8. Requirements by release
+- MUST record a typed event stream: `search`, `suggest_shown`, `suggest_click`, `result_click` (with position), `zero_result`, `filter_apply`, `tab_switch`.
+- MUST render a light dashboard: popular queries, zero-result queries, average and p95 latency, and click-through rate by position.
+- MUST NOT collect personal data. Anonymous client-generated session ids, no IP storage, and a 90-day TTL index on the events collection.
+- SHOULD compute click-through rate at position, since it is the metric that shows whether ranking is working.
 
-| Release | Contains |
+## 8. User flow
+
+1. Land on `/search` → trending queries and popular results across all entities.
+2. Type → debounced typeahead dropdown, keyboard navigable.
+3. Submit → URL becomes `/search?q=react&t=jobs&l=remote&exp=mid`.
+4. Apply filters → URL updates, facet counts refresh, results re-rank, page resets to 1.
+5. Toggle the panel → pipeline, indexes, scoring, latency.
+6. Click a result → popularity counter increments via a fire-and-forget beacon, detail view opens.
+7. Share the URL → the recipient sees exactly the same state.
+
+## 9. Edge cases
+
+| Case | Handling |
 | --- | --- |
-| **v0.1 Walking skeleton** | 7.4 URL contract, in-memory provider, plain results list |
-| **v0.5 Core search** | + 7.1 autocomplete, 7.3 facets, 7.6 presentation |
-| **v0.8 Depth** | + 7.2 query language, 7.5 ranking, 7.7 performance |
-| **v1.0 Showcase** | + 7.8 a11y verified, 7.9 metrics in CI, Lab and Notes complete |
-| **Post-1.0** | 7.10 real engine adapter, hybrid retrieval, personalization |
+| Empty query | Trending queries and popular results, not an empty box |
+| Zero results | Fallback ladder, did-you-mean, and one-click removal of the most restrictive filter |
+| Filter combination yields zero | Facets stay visible with zero counts; filters are never hidden |
+| Long URLs | Short parameter keys, values sorted and deduplicated, defaults omitted |
+| Autocomplete race | `AbortController` plus a monotonic sequence guard on responses |
+| Spam typing | Client debounce plus a server-side per-IP token bucket returning a typed `rate_limited` error the UI renders in place |
+| Regex injection | User input escaped before regex construction, anchored, and length-capped |
+| Case and accent sensitivity | Lowercase and diacritic folding applied identically at index time and query time |
+| Mongo text index limits | One text index per collection, no prefix matching, no typo tolerance — worked around by the suggestions collection and the fallback ladder, and stated in the panel |
+| Explain overhead | Explain runs only with the panel open, cached per pipeline shape |
 
-## 9. Success metrics and budgets
+## 10. Success metrics
 
-These are checked automatically; a regression fails CI.
+Checked automatically; a regression fails CI.
 
 | Metric | Target |
 | --- | --- |
-| Keystroke → suggestion rendered (p75, local provider) | < 120 ms |
-| Keystroke → suggestion rendered (p95, remote provider) | < 350 ms |
-| Search submit → results painted (p75) | < 400 ms |
-| INP on the search route | < 200 ms |
-| CLS on the search route | < 0.02 |
-| Client JS for `/search` (gzipped) | < 180 KB |
-| axe violations, all routes | 0 |
-| Lighthouse: performance / a11y / best practices / SEO | ≥ 95 each |
-| NDCG@10 on the golden set | ≥ baseline, no regression |
+| Suggest endpoint, server time (p95) | < 40 ms |
+| Keystroke → suggestion rendered (p95) | < 350 ms |
+| Search endpoint, server time (p95) | < 150 ms |
+| Submit → results painted (p75) | < 500 ms |
+| Interaction to next paint | < 200 ms |
+| Cumulative layout shift on `/search` | < 0.02 |
+| axe violations, every route and state | 0 |
+| Lighthouse, all four categories | ≥ 95 |
+| NDCG@10 on the golden query set | no regression against the committed baseline |
 | Zero-result rate on the golden set | < 5% |
-| Unit + integration line coverage on `packages/search-core` | ≥ 90% |
+| Coverage on pipeline builders and URL layer | ≥ 90% |
+| Documents seeded | ~5,000 jobs · ~1,000 companies · ~2,000 candidates |
 
-Qualitative bar: a reader can go from landing page to understanding one technique in under three minutes, and every Lab page states its failure mode explicitly.
+Qualitative bar: an engineer can open the panel on any query and correctly describe what the database did.
 
-## 10. Risks
+## 11. Backlog — after v1
 
-| Risk | Mitigation |
-| --- | --- |
-| Scope sprawl — search has infinite depth | Capability areas are fixed in this PRD; new ideas go to a backlog file, not into v1.0 |
-| Demo data too clean, so relevance work looks trivial | The generator deliberately injects typos, near-duplicates, sparse fields, and skewed popularity |
-| The Lab and the App drift apart | The App imports the same components as the Lab; a lab-only implementation is a review blocker |
-| Local index size hurts load time | Index is worker-loaded and chunked; the remote provider path is the fallback if budgets fail |
-| "Showcase" becomes an excuse for unfinished work | Every capability has a written definition of done; a partial feature ships behind a flag, not on the main route |
+Ordered by likely value. None of these are v1 scope.
 
-## 11. Open questions
+1. **`/compare` route** — the same query run against Mongo text search, Atlas Search, and Meilisearch side by side, with latency and result-set diff. The strongest follow-up piece, and the natural sequel to the panel.
+2. **Query language** — `field:value`, ranges, negation, phrases, parsed to an AST with error recovery. Interesting, but filters and facets already carry v1, and this would compete with the panel for attention.
+3. **Typo tolerance** — trigram index or a Levenshtein pass over the suggestions dictionary, closing the gap with dedicated engines.
+4. **Saved searches** — the URL is already the state, so a saved search is a stored string.
+5. **Multi-language analysis** — per-language stemming, including a case where whitespace tokenization fails outright.
 
-1. Deploy target — Vercel is the path of least resistance for the Next.js runtime; confirm before wiring CI.
-2. Does the real-engine adapter ship in the public demo (needs a hosted instance and a cost decision), or stay a local-only path documented with a recorded walkthrough?
-3. Dataset theme — the five entity types are generic on purpose. A themed dataset would be more memorable but narrows the "everything" framing.
+## 12. Assumptions
 
-## 12. Related documents
+- No authentication; the app is public and read-only.
+- English only.
+- No real-time indexing; seeding is a script, reindexing is a command.
+- Pure MongoDB for the search layer. Atlas is acceptable as a hosting choice; Atlas **Search** is not used, because it would answer the interesting questions for us.
+- Single-region deployment. Latency numbers are stated for that region.
 
-- [SEARCH-SPEC.md](./SEARCH-SPEC.md) — query grammar, URL parameter contract, facet semantics, response shapes
-- [ARCHITECTURE.md](./ARCHITECTURE.md) — stack, module boundaries, data flow, decision record
-- [ROADMAP.md](./ROADMAP.md) — milestones, acceptance criteria, sequencing
+## 13. Honest caveats
+
+- **Pure Mongo will lose to Elastic and Meilisearch on typo tolerance.** `$text` has no fuzzy matching. The mitigations — a suggestions dictionary, a regex fallback ladder, did-you-mean — are real but partial. The panel is what elevates this from "basic search" to a showcase, which is why §7.9 is not optional.
+- **`$facet` sub-pipelines do not use indexes.** Every branch scans the documents that survive the first `$match`, so that first stage has to be selective. At this dataset size it is comfortable; at 10 million documents it would not be, and the docs say so.
+- **Global-tab relevance across collections is genuinely hard.** Reciprocal rank fusion is a defensible answer, not a perfect one.
+- **The panel adds a query when open.** Explain is not free; it is gated and cached, and the panel itself reports its own overhead.
+
+## 14. Open questions
+
+1. Deployment split — static frontend plus a FastAPI service and Mongo Atlas free tier is the cheapest path. Confirm before wiring CI.
+2. Does the seeded dataset stay generic fake data, or draw from a public jobs dataset for realism? Generic keeps licensing simple and lets pathologies be injected deliberately.
+3. Should the panel be open by default on first visit? Open shows the differentiator immediately; closed shows a cleaner product. Current lean: open on first visit, remembered thereafter.
+
+## 15. Related documents
+
+- [SEARCH-SPEC.md](./SEARCH-SPEC.md) — URL contract, API contracts, facet semantics, scoring, event schema
+- [DATA-MODEL.md](./DATA-MODEL.md) — collections, schemas, index plan, seeding
+- [ARCHITECTURE.md](./ARCHITECTURE.md) — stack, layout, pipeline construction, testing, security, decision record
+- [ROADMAP.md](./ROADMAP.md) — the seven phases with acceptance criteria
